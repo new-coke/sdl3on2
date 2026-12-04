@@ -852,8 +852,43 @@ bool S3_RenamePath(const char* oldpath, const char* newpath)
     }
 #else
     if (rename(oldpath, newpath) != 0) {
+#if defined(__SWITCH__)
+        // SDL3 replaces an existing target; Horizon's rename refuses to. The old file moves aside until the new one is in.
+        struct stat target;
+        size_t aside_len = SDL_strlen(newpath) + sizeof(".s3old");
+        char* aside;
+        bool moved;
+
+        if (stat(newpath, &target) != 0 || !S_ISREG(target.st_mode)) {
+            SDL_SetError("%s", strerror(errno));
+            return false;
+        }
+
+        aside = (char*)SDL_malloc(aside_len);
+        if (aside == NULL) {
+            SDL_OutOfMemory();
+            return false;
+        }
+        SDL_snprintf(aside, aside_len, "%s.s3old", newpath);
+        remove(aside);
+
+        moved = rename(newpath, aside) == 0;
+        if (moved && rename(oldpath, newpath) == 0) {
+            remove(aside);
+            SDL_free(aside);
+            return true;
+        }
+
+        SDL_SetError("%s", strerror(errno));
+        if (moved) {
+            rename(aside, newpath);
+        }
+        SDL_free(aside);
+        return false;
+#else
         SDL_SetError("%s", strerror(errno));
         return false;
+#endif
     }
 #endif
 
